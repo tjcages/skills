@@ -44,7 +44,8 @@ gate, the takeback, the monitor's corner and the profile guard with no input.
   or after 30 minutes unused (`up --idle <min>`, 0 for never).
 - **One session at a time.** `up` refuses while another session holds the
   lock (`offscreen status` says who), and while another hidden-monitor tool
-  holds `/tmp/director.lock`.
+  holds `/tmp/director.lock`. Every other command, `down` included, refuses
+  a run whose owning session is still alive and is not this one.
 - **Heavy renders and encodes run at low priority**, one at a time
   (`taskpolicy -c utility …` or `nice -n 10 …`, or your own heavy-job
   wrapper). So do headless browser batches. A real-time `record` runs as is:
@@ -133,16 +134,24 @@ State lives in `~/.offscreen/` (`state.json`, `lock/`, `daemon.log`,
 
 ## The notice
 
-A black quarter-pill at HUD scale (56 pt tall, 260 to 340 pt wide) that grows
-out of the bottom-left corner of the person's main screen and blends into the
-bezel. It shows the icon of the app running off screen ("+1" when there are
-more), "Testing / Recording / Driving <app>", a second line ("Offscreen ·
-your screen is untouched", "Recording · 0:12", "Hands off · keep off the
-keyboard"), and a 2 fps thumbnail of the hidden monitor. The shape grows out
-of the corner on a spring and the content fades and blurs in after it; it
-leaves in reverse. Real input is sent only while the window server lists it
-on screen in its hands-off state. Previews and motion strips: `assets/notice/`
-at the repository's root (`offscreen notice --preview <folder>` redraws them).
+A solid black (#000000) quarter-pill at HUD scale, 56 pt tall and as wide as
+its text (up to 340 pt), that grows out of the bottom-left corner of the
+person's main screen and reads as the bezel itself: where it meets the
+screen's left and bottom edges it flares into the bezel with a 10 pt concave
+fillet, as the notch does. It shows the icon of the app running off screen
+("+1" when there are more), "Testing / Recording / Driving <app>" (a long
+name is cut in the middle at 180 pt), a short second line ("Offscreen",
+a red dot and "0:12" while recording, "Hands off"), and a 2 fps thumbnail
+of the hidden monitor. The shape grows out of the corner on a spring and the
+content fades and blurs in after it; it leaves in reverse. When what it says
+changes, the width springs and the old labels fade and blur out (0.08 s)
+before the new ones come in (0.16 s), so two never overlap. Real input is sent
+only while the window server lists it on screen in its hands-off state.
+Previews, motion strips and 4x crops of both fillets: `assets/notice/` at
+the repository's root (`offscreen notice --preview <folder>` redraws them).
+The director kit builds this notice and the hidden monitor in from
+`scripts/src/notice.swift` and `monitor.swift`, so keep those two files free
+of anything else in offscreen.
 
 ## When it goes wrong
 

@@ -21,9 +21,6 @@ import IOKit
 // Main export
 // -----------------------------------------------------------------------------
 
-/// Offscreen's tag on every event it makes.
-let marker: Int64 = 0x0FF5C0
-
 extension CGEvent {
     /**
      * Posts the event to the system: the one place a real pointer or key

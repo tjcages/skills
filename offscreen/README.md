@@ -1,6 +1,6 @@
 # Offscreen
 
-![The offscreen notice in the bottom-left corner of a Mac's screen: TextEdit's icon, "Testing TextEdit", "Offscreen · your screen is untouched", and a live thumbnail of the hidden monitor](assets/notice/notice-input-free-light.png)
+![System Settings › Displays listing a second display named Offscreen beside the built-in one, with the offscreen notice in the bottom-left corner of the screen: "Testing TextEdit", "Offscreen"](assets/hero.png)
 
 Test, drive or record a Mac app on a hidden monitor, so your own screen, pointer, keyboard and focus are never taken over. An agent can run a dev build, a third-party app or a screen recording while you keep working.
 
@@ -57,12 +57,13 @@ $O down                                   # ends what it started; safe to run tw
 
 ```
 README.md, LICENSE
-assets/notice/            the notice's states and motion, drawn by `offscreen notice --preview`
+assets/hero.png           System Settings › Displays with the hidden monitor, captured with offscreen
+assets/notice/            the notice's states, motion and 4x junction crops, drawn by `offscreen notice --preview`
 skills/offscreen/
   SKILL.md                when and how an agent uses it
   references/             failures seen in real runs; recording
   scripts/build.sh        builds bin/offscreen
-  scripts/src/*.swift     the command and its daemon
+  scripts/src/*.swift     the command and its daemon (the director kit builds in monitor.swift and notice.swift)
 ```
 
 ## License
