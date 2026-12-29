@@ -1,64 +1,71 @@
-# Skills
+# Offscreen
 
-Monorepo of **methodology-first Agent Skills** — extracted from real builds (especially Socials/Obi), dogfooded, then packaged.
+![System Settings › Displays listing a second display named Offscreen beside the built-in one, with the offscreen notice in the bottom-left corner of the screen: "Testing TextEdit", "Offscreen"](assets/hero.png)
 
-Each folder is one **pack** (router skill + methodology + shared docs), same shape as `linear-methodology`.
+Test, drive or record a Mac app on a hidden monitor, so your own screen, pointer, keyboard and focus are never taken over. An agent can run a dev build, a third-party app or a screen recording while you keep working.
 
-## Lifecycle (read this)
+## Status
 
-| Phase | Meaning |
-|-------|---------|
-| 📝 Stub | Folder exists, thesis only |
-| ✍️ Draft | METHODOLOGY + SKILL written |
-| 🧪 Thin dogfood | Scored, but docs/Linear-only or incomplete install |
-| 🧪 Solid dogfood | Live repo smoke; rubric near pass; friction folded |
-| 🔁 2nd dogfood | Independent non-extraction-source target (required for **v1**) |
-| 🧱 Blocked | Waiting on access (e.g. private Socials tree) or product install consent |
-| ✅ v1 | Two solid dogfoods + rubric usable cold |
-| 🚀 Published | skills.sh / install paths announced |
+**v0.1.0, thin dogfood.** Smoke-tested on one Mac (macOS 27.2) with TextEdit: up, launch, screenshots, a 60 fps recording with 0 dropped frames, typing through Accessibility and by pid, down twice, and cleanup after a SIGKILL. The `--hands-off` path (the real pointer and keyboard) has not been run yet.
 
-**v0.x = drafted + first dogfood. Not complete. Not publish-ready.**
+## What it does
 
-## Packs
+- Makes a virtual display that only screenshots and recordings can see, at one corner of your displays so your pointer cannot slide onto it.
+- Launches apps there hidden and in the background, places their windows before they show, and keeps them there.
+- Drives them through Accessibility (`tree`, `press`, `setvalue`, `menu`) or events posted to the app's process alone.
+- Takes screenshots and constant-rate recordings of that monitor, with every window that is not the run's left out.
+- Shows a notice in the bottom-left corner of your screen for as long as the hidden monitor exists, with the app, what is being done, and a live thumbnail.
+- Ends exactly what it started and puts everything back, even after a crash.
 
-| Pack | Phase | Version | Detail |
-|------|-------|---------|--------|
-| [`ea/`](./ea) | Supervised early access | 0.2.1 | [skills.sh](https://skills.sh/tjcages/skills/ea) · [offbr.co](https://offbr.co/skills/ea) |
-| [`linear-methodology/`](./linear-methodology) | 🚀 Published | 1.0.2 | [GitHub](./linear-methodology) · [skills.sh](https://skills.sh/tjcages/skills/linear-methodology) · [offbr.co](https://offbr.co/skills/linear-methodology) |
-| [`constitution-first/`](./constitution-first) | 🧪 Solid (Tool only) | v0.1 | keyframe north-star wrote (may be local-only on remote); needs Product-shaped 🔁 |
-| [`accept-gated-ai/`](./accept-gated-ai) | 🧪 Thin→Solid mix | v0.2 | Tasks 9/16 + Obi docs 14/16; 🧱 live Socials UI |
-| [`lossless-migration/`](./lossless-migration) | 🧪 Thin (source docs) | v0.1 | Obi audit re-score 16/16; needs non-Obi 🔁 |
-| [`behavior-contracts/`](./behavior-contracts) | 🧪 Thin (issue evidence) | v0.1 | 8/16; needs live kit paths / in-repo contracts doc |
-| [`orchestrator/`](./orchestrator) | 🧪 Dogfood 1 | v0.2 candidate | Connect 8/11; hardened ledger needs one passing rerun + independent second dogfood |
-| [`pr-writing/`](./pr-writing) | 🚀 Published | 1.0.0 | [GitHub](./pr-writing) · [skills.sh](https://skills.sh/tjcages/skills/pr-writing) · [offbr.co](https://offbr.co/skills/pr-writing) |
-| [`progress-check/`](./progress-check) | 🚀 Published | 1.0.1 | [GitHub](./progress-check) · [skills.sh](https://skills.sh/tjcages/skills/progress-check) · [offbr.co](https://offbr.co/skills/progress-check) |
-| [`wip-frames/`](./wip-frames) | 🧪 Thin dogfood | v0.2.0 | Approval boards: dotted mat, 1 desktop or 3 mobiles, iOS 18 kit status bar. Theme tokens for project tint. |
-| [`video-editor/`](./video-editor) | ✍️ Draft | v0.4.0 | Focused demos and product launches, Remotion starter, packaged sound editor, and MP4 export. |
-| [`apple-native/`](./apple-native) | Public preview | 0.1.0 | Lightweight native iOS skill · [Catalogue](https://native.offbr.co) |
-| [`survivor/`](./survivor) | ✍️ Draft | v0.1 | Weekly prune of the worst post per social account, with one lesson from the best. |
-| [`useful-tests/`](./useful-tests) | ✍️ Draft | 0.1.0 | Add tests only for explicit requirements or meaningful risk; prefer existing coverage and focused checks. |
-| [`offscreen/`](./offscreen) | 🧪 Thin dogfood | 0.1.0 | Test and record Mac apps on a hidden monitor, so the person's screen, pointer and focus are never taken over · [GitHub](https://github.com/tjcages/offscreen) |
+## Requirements
 
-## Pack shape (every folder)
+- macOS 14 or later on Apple silicon.
+- The Xcode command-line tools (`xcode-select --install`) to build the Swift binary.
+- Screen Recording and Accessibility permissions for the app that runs it (your terminal, or your agent's app).
+- For web apps: Node and Playwright (headless, no monitor).
 
-```
-<pack>/
-  README.md
-  shared/           # METHODOLOGY.md, RESPONSE.md, EXAMPLES.md, …
-  skills/<name>/    # SKILL.md (+ symlinks to shared)
-  scripts/          # optional
+## Install
+
+```bash
+npx skills add tjcages/skills --skill offscreen --global --agent '*' --yes
+~/.claude/skills/offscreen/scripts/build.sh
 ```
 
-Mirror `linear-methodology/` when in doubt.
+Or clone this repository, run `skills/offscreen/scripts/build.sh`, and link `skills/offscreen` into your agent's skills folder.
 
-## Linear
+## Quick start
 
-Team **Off-brand**. Each pack is its own `Tool` project. Do not file on [extracted-skills](https://linear.app/off-brand-studio/project/extracted-skills-4d7c79e03387) (Completed).
+```bash
+O=~/.claude/skills/offscreen/bin/offscreen
+$O up                                     # the hidden monitor and the notice
+$O launch TextEdit --open /tmp/note.txt   # opens hidden, lands on the hidden monitor
+$O setvalue TextEdit AXTextArea "hello"   # types with no keyboard
+$O shot --out shot.png                    # a picture of the hidden monitor only
+$O down                                   # ends what it started; safe to run twice
+```
 
-- [Linear](https://linear.app/off-brand-studio/project/linear-9633010d001a)
-- [Orchestrator](https://linear.app/off-brand-studio/project/orchestrator-e850288469eb)
-- [PR Writing](https://linear.app/off-brand-studio/project/pr-writing-add8062c9094)
+`offscreen selftest` checks the input gate, the corner placement and the profile guard without sending any input. `offscreen notice --preview <folder>` draws every state of the notice, with its motion, off screen. The skill's rules and the input ladder are in [`skills/offscreen/SKILL.md`](skills/offscreen/SKILL.md).
 
-## Cloud kickoff
+## Limits
 
-See [`KICKOFF.md`](./KICKOFF.md).
+- **Private API.** The hidden monitor is a `CGVirtualDisplay`, a private CoreGraphics class. A macOS update can break it. offscreen then stops and says so, and never falls back to your real screen.
+- **Keystrokes.** A background app only takes input through Accessibility, its own hooks, or events posted to its process. Apps that need the real pointer or keyboard (hover-only buttons, some menus) need `--hands-off` and your go: it waits until you have left the Mac for 60 s and stops on your first touch.
+- **One run at a time** across all sessions on a Mac.
+- **The recording indicator.** macOS's screen-capture indicator may show while the hidden monitor is up, because the notice's thumbnail is a small live capture.
+
+## Layout
+
+```
+README.md, LICENSE
+assets/hero.png           System Settings › Displays with the hidden monitor, captured with offscreen
+assets/notice/            the notice's states, motion and 4x junction crops, drawn by `offscreen notice --preview`
+skills/offscreen/
+  SKILL.md                when and how an agent uses it
+  references/             failures seen in real runs; recording
+  scripts/build.sh        builds bin/offscreen
+  scripts/src/*.swift     the command and its daemon (the director kit builds in monitor.swift and notice.swift)
+```
+
+## License
+
+MIT
