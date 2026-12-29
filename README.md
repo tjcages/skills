@@ -37,6 +37,7 @@ Each folder is one **pack** (router skill + methodology + shared docs), same sha
 | [`apple-native/`](./apple-native) | Public preview | 0.1.0 | Lightweight native iOS skill · [Catalogue](https://native.offbr.co) |
 | [`survivor/`](./survivor) | ✍️ Draft | v0.1 | Weekly prune of the worst post per social account, with one lesson from the best. |
 | [`useful-tests/`](./useful-tests) | ✍️ Draft | 0.1.0 | Add tests only for explicit requirements or meaningful risk; prefer existing coverage and focused checks. |
+| [`offscreen/`](./offscreen) | 🧪 Thin dogfood | 0.1.0 | Test and record Mac apps on a hidden monitor, so the person's screen, pointer and focus are never taken over · [GitHub](https://github.com/tjcages/offscreen) |
 
 ## Pack shape (every folder)
 
