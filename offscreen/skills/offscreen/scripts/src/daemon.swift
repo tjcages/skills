@@ -102,7 +102,7 @@ final class Daemon {
         // 1. The notice first, made while AppKit knows only the person's screens, so it cannot be parked on the new one.
         let cue = Cue()
         self.cue = cue
-        cue.say(CueContent(state: .inputFree, title: "Setting up a hidden monitor", subtitle: "Offscreen · your screen is untouched"))
+        cue.say(CueContent(state: .inputFree, title: "Setting up a hidden monitor", subtitle: "Starting"))
         guard cue.waitUntilOnScreen() else { fail("the notice could not be shown on your screen, so nothing was made") }
         // 2. The monitor. FakeMonitor never makes it the main display.
         guard let fake = FakeMonitor(width: options.width, height: options.height, scale: options.scale) else {
@@ -286,7 +286,7 @@ final class Daemon {
         let since = state?.recorder.flatMap { alive($0.pid, $0.start) ? Date(timeIntervalSince1970: $0.start) : nil }
         let name = app?.name ?? "the hidden monitor"
         let title = handsOff != nil ? "Driving \(name)" : since != nil ? "Recording \(name)" : app != nil ? "Testing \(name)" : "Hidden monitor up"
-        return CueContent(state: handsOff == nil ? .inputFree : .handsOff, title: title, subtitle: handsOff ?? "Offscreen · your screen is untouched",
+        return CueContent(state: handsOff == nil ? .inputFree : .handsOff, title: title, subtitle: handsOff ?? "Offscreen",
                           app: app?.path, more: max(0, apps.count - 1), recordingSince: handsOff == nil ? since : nil)
     }
 
@@ -330,14 +330,14 @@ final class Daemon {
             Store.update { $0.notice = "input-free" }
         }
         Store.update { $0.notice = "hands off" }
-        cue?.say(look(handsOff: "Hands off soon · step away for 60 s"))
+        cue?.say(look(handsOff: "Hands off soon"))
         let until = uptime() + wait
         while hidIdleSeconds() < 60 {
             if isEnding { return (false, "the run is ending: nothing sent") }
             if uptime() > until { return (false, "you kept working for \(Int(wait)) s, so nothing was sent") }
             Thread.sleep(forTimeInterval: 0.5)
         }
-        cue?.say(look(handsOff: "Hands off · keep off the keyboard"))
+        cue?.say(look(handsOff: "Hands off"))
         guard InputGate.waitUntilOpen() else { return (false, "the hands-off notice could not be shown: nothing sent") }
         guard startWatch() else { return (false, "cannot listen for your own input (Accessibility or Input Monitoring is missing): nothing sent") }
         let was = CGEvent(source: nil)?.location ?? .zero
@@ -433,7 +433,7 @@ final class Daemon {
         guard !already else { return }
         endQueue.async { [self] in
             NoticeLog.mark("ending: \(why)")
-            cue?.say(CueContent(state: .inputFree, title: "Putting things back", subtitle: "Offscreen · your screen is untouched"))
+            cue?.say(CueContent(state: .inputFree, title: "Putting things back", subtitle: "Offscreen"))
             thumbnail?.stop()
             thumbnail = nil
             // a. The recorder and every launched process, while the monitor is still there: an app's windows would land on the person's screen.
@@ -452,7 +452,7 @@ final class Daemon {
             }
             Store.clear()
             // d. The notice leaves last, then the lock.
-            cue?.say(CueContent(state: .inputFree, title: "Offscreen is done", subtitle: "Your screen is back"))
+            cue?.say(CueContent(state: .inputFree, title: "Offscreen is done", subtitle: "Done"))
             Thread.sleep(forTimeInterval: 2)
             cue?.close()
             Store.releaseLock()

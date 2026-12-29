@@ -6,6 +6,12 @@ own tests. The fix is what offscreen does now, or what you must do.
 
 ## The person's screen
 
+- **One session ended another's run.** `up` was refused because another
+  agent session held the run, but the same script went on: `launch` put its
+  app on that session's monitor and `down` ended the run and quit the other
+  session's app. *Fix:* every command, `down` included, refuses a run whose
+  owning session is alive and is not an ancestor of the caller. Check that
+  `up` succeeded before doing anything else.
 - **A window parked on the person's screen.** A window made before AppKit
   listed the new display landed on the person's display, over their work.
   *Fix:* the daemon makes nothing for the monitor until `NSScreen.screens`

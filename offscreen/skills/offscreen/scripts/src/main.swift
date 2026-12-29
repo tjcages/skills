@@ -141,6 +141,7 @@ func down() -> Never {
         print("nothing is up")
         exit(0)
     }
+    if let state { refuseOtherSession(state) }
     if let (pid, start) = daemon, alive(pid, start) {
         kill(pid, SIGTERM)
         for _ in 0..<900 where alive(pid, start) { Thread.sleep(forTimeInterval: 0.1) }
@@ -568,6 +569,7 @@ func watchdog(_ args: [String]) -> Never {
 func requireRun() -> State {
     guard let s = Store.read() else { fatal("nothing is up: run `offscreen up` first") }
     guard alive(s.daemon, s.daemonStart) else { fatal("the daemon is gone (killed, or the session ended): run `offscreen down`, then `up`") }
+    refuseOtherSession(s)
     var ids = [CGDirectDisplayID](repeating: 0, count: 16)
     var count: UInt32 = 0
     CGGetActiveDisplayList(16, &ids, &count)
@@ -575,6 +577,23 @@ func requireRun() -> State {
         fatal("display \(s.display) is no longer the hidden monitor offscreen made (gone, moved, or the main display): stopping rather than touch your screen. Run `offscreen down`")
     }
     return s
+}
+
+/**
+ * Stops here when the run belongs to another session that is still alive:
+ * only the session that started a run may use or end it. Once that session
+ * is gone, any session may clean up after it.
+ */
+func refuseOtherSession(_ s: State) {
+    guard alive(s.owner, s.ownerStart) else { return }
+    // Ours when the owner is this process or one of its ancestors (the agent CLI, or whatever `up --owner` named).
+    var pid = getpid()
+    while pid > 1 {
+        if pid == s.owner { return }
+        guard let up = parent(of: pid) else { break }
+        pid = up.ppid
+    }
+    fatal("this run belongs to another session (\(s.ownerName) pid \(s.owner), \(s.cwd)): only it may use or end the run. Wait for its `offscreen down`")
 }
 
 /** The pid of a run's own app (launched or adopted) by pid, name or bundle path; never any other process. */

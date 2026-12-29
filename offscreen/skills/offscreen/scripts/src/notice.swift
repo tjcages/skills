@@ -11,14 +11,15 @@
  * person keeps working; hands off only while a `--hands-off` click or type
  * is waiting for, or using, the real pointer and keyboard.
  *
- * `InputGate` makes the notice a promise: `CGEvent.send` (input.swift), the
+ * `InputGate` makes the notice a promise: `CGEvent.send` (input.swift, or
+ * the director's take.swift, which builds this file and monitor.swift in), the
  * one place a real pointer or key event leaves the process, asks it first,
  * and it says no unless the window server lists the notice on the main
  * display in its hands-off state. `Takeback` is the other half: while it
  * says hands off, the person's own key, click, scroll or pointer move stops
  * the action at once.
  *
- *   offscreen selftest                    proves the gate, the takeback and the monitor's corner from numbers; sends no input
+ *   offscreen selftest                    proves the gate, the takeback and the monitor's corner from numbers (selftest.swift); sends no input
  *   offscreen notice --preview <folder>   every look drawn off screen on a light and a dark desktop, cropped to the corner at 2x
  */
 
@@ -43,9 +44,10 @@ enum CueState: Equatable {
 
 /**
  * Everything the notice says: its state, what is being done (line 1), how
- * it touches the person (line 2), the app's icon (its bundle path) with how
- * many more apps run off screen, and when a recording began (line 2 then
- * counts up).
+ * it touches the person (line 2), the app's icon (its bundle path, or an SF
+ * Symbol's name) with how many more apps run off screen, when a recording
+ * began (line 2 then counts up) or when the action ends (line 2 then counts
+ * down), and whether it has a live thumbnail.
  */
 struct CueContent: Equatable {
     let state: CueState
@@ -54,12 +56,19 @@ struct CueContent: Equatable {
     var app: String? = nil
     var more = 0
     var recordingSince: Date? = nil
+    var until: Date? = nil
+    var symbol: String? = nil
+    var thumbnail = true
 
-    /// Line 2 as drawn now: a recording's time counts up.
+    /// Line 2 as drawn now: a recording's time counts up (after its red dot), the time left counts down.
     var line2: String {
-        guard let since = recordingSince else { return subtitle }
-        let s = max(0, Int(Date().timeIntervalSince(since)))
-        return "Recording · \(s / 60):\(String(format: "%02d", s % 60))"
+        if let since = recordingSince {
+            let s = max(0, Int(Date().timeIntervalSince(since)))
+            return "\(s / 60):\(String(format: "%02d", s % 60))"
+        }
+        guard let until else { return subtitle }
+        let left = max(0, Int(until.timeIntervalSinceNow.rounded()))
+        return "\(subtitle) · \(left / 60):\(String(format: "%02d", left % 60)) left"
     }
 }
 
@@ -94,7 +103,7 @@ final class Cue {
     /// screens, so the window cannot be parked on the new one. Nothing shows until `say`.
     init() {
         scale = NSScreen.screens.first?.backingScaleFactor ?? 2
-        window = Pane(contentRect: NSRect(x: 0, y: 0, width: CueArt.windowWidth, height: CueArt.height), styleMask: .borderless, backing: .buffered, defer: false)
+        window = Pane(contentRect: NSRect(x: 0, y: 0, width: CueArt.windowWidth, height: CueArt.windowHeight), styleMask: .borderless, backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
         // No shadow: on the bezel side there is nothing for one to fall on.
@@ -119,6 +128,8 @@ final class Cue {
         root.addSublayer(stage)
         stage.masksToBounds = true
         for layer in parts { stage.addSublayer(layer) }
+        // A label keeps its drawn size while the shape's width springs: the old one fades out whole, not squeezed or cut.
+        for layer in [icon, text] { layer.contentsGravity = .left }
         thumb.cornerRadius = CueArt.thumbRadius
         thumb.masksToBounds = true
         thumb.borderWidth = 0.5
@@ -228,7 +239,7 @@ final class Cue {
     /** Keeps the window flush in the bottom-left corner of the main screen (AppKit's first), touching both edges. */
     private func place() {
         let screen = NSScreen.screens.first?.frame ?? .zero
-        let frame = NSRect(x: screen.minX, y: screen.minY, width: CueArt.windowWidth, height: CueArt.height)
+        let frame = NSRect(x: screen.minX, y: screen.minY, width: CueArt.windowWidth, height: CueArt.windowHeight)
         if window.frame != frame { window.setFrame(frame, display: true) }
     }
 
@@ -248,41 +259,38 @@ final class Cue {
         if pill.name != "\(CueArt.outer)", let body = CueArt.pill(width: CueArt.sliceWidth, outer: CueArt.outer, scale: scale) {
             pill.contents = body
             pill.name = "\(CueArt.outer)"
-            // Only a middle column stretches: both rounded corners and the inner edges' line keep their shape.
-            pill.contentsCenter = CGRect(x: 0.5, y: 0, width: 0.5 / CueArt.sliceWidth, height: 1)
+            // Only a middle column stretches (on the plain top edge, clear of every corner and fillet): the rest keeps its shape.
+            let full = CueArt.sliceWidth + CueArt.fillet
+            pill.contentsCenter = CGRect(x: CueArt.sliceWidth / 2 / full, y: 0, width: 0.5 / full, height: 1)
         }
-        let wasWidth = pill.bounds.width
+        let wasWidth = stage.bounds.width
         let wasThumb = thumb.position
-        pill.frame = CGRect(x: 0, y: 0, width: width, height: CueArt.height)
-        stage.frame = pill.frame
+        // The shape's image reaches a fillet's radius past its box along each screen edge.
+        pill.frame = CGRect(x: 0, y: 0, width: width + CueArt.fillet, height: CueArt.height + CueArt.fillet)
+        stage.frame = CGRect(x: 0, y: 0, width: width, height: CueArt.height)
         icon.frame = CueArt.iconFrame
-        text.frame = CueArt.textFrame(width: width)
+        text.frame = CueArt.textFrame(width: width, thumbnail: said.thumbnail)
         thumb.frame = CueArt.thumbFrame(width: width)
+        thumb.isHidden = !said.thumbnail
         let moving = changing && !still
         if moving, abs(wasWidth - width) > 0.5 {
-            let grow = Cue.spring("bounds.size.width", from: wasWidth, to: width)
+            let grow = Cue.spring("bounds.size.width", from: wasWidth + CueArt.fillet, to: width + CueArt.fillet)
             let ride = Cue.spring("position", from: NSValue(point: wasThumb), to: NSValue(point: thumb.position))
             pill.add(grow, forKey: "width")
             stage.add(Cue.spring("bounds.size.width", from: wasWidth, to: width), forKey: "width")
             thumb.add(ride, forKey: "ride")
         }
-        // Only a change of what it says cross-fades; a recording's clock ticking over does not.
-        let words = said.title + said.subtitle + (said.app ?? "")
+        // Only a change of what it says swaps the labels; a recording's clock ticking over does not.
+        // In sequence, never both at once: the old label fades and blurs out, then the new one comes in, while the width springs.
+        let words = said.title + said.subtitle + (said.app ?? said.symbol ?? "")
         if moving, text.name != words {
-            for layer in [icon, text] {
-                let fade = CATransition()
-                fade.type = .fade
-                fade.duration = CueArt.Motion.contentIn
-                fade.timingFunction = Cue.curve(CueArt.Motion.smooth)
-                layer.add(fade, forKey: "contents")
-                if let blur = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 0]) {
-                    blur.name = "blur"
-                    layer.filters = [blur]
-                    let soften = CAKeyframeAnimation(keyPath: "filters.blur.inputRadius")
-                    soften.values = [0, 2, 0]
-                    soften.duration = CueArt.Motion.contentIn
-                    layer.add(soften, forKey: "soften")
-                }
+            // The blur needs a filter on each label for as long as the swap runs; it goes when the swap ends.
+            CATransaction.setCompletionBlock { [weak self] in [self?.icon, self?.text].forEach { $0?.filters = nil } }
+            for (layer, new) in [(icon, iconImage), (text, textImage)] {
+                guard let old = layer.contents, let blur = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 0]) else { continue }
+                blur.name = "blur"
+                layer.filters = [blur]
+                layer.add(Cue.swap(from: old, to: new), forKey: "swap")
             }
         }
         text.name = words
@@ -349,6 +357,35 @@ final class Cue {
         stage.add(close, forKey: "shrink")
         CATransaction.commit()
         return CueArt.Motion.contentOut + CueArt.Motion.shrink + 0.02
+    }
+
+    /**
+     * One label's swap when what the notice says changes: the old picture
+     * fades and blurs out over `swapOut`, then the new one fades and clears
+     * in over `swapIn`, each on the smooth curve. The layer's contents is set
+     * to the new picture as this is added; the animation holds the old one
+     * until the midpoint.
+     */
+    private static func swap(from old: Any, to new: Any) -> CAAnimationGroup {
+        let total = CueArt.Motion.swapOut + CueArt.Motion.swapIn
+        let mid = NSNumber(value: CueArt.Motion.swapOut / total)
+        let ease = curve(CueArt.Motion.smooth)
+        let picture = CAKeyframeAnimation(keyPath: "contents")
+        picture.values = [old, new]
+        picture.keyTimes = [0, mid]
+        picture.calculationMode = .discrete
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [1, 0, 1]
+        let blur = CAKeyframeAnimation(keyPath: "filters.blur.inputRadius")
+        blur.values = [0, CueArt.Motion.swapBlur, 0]
+        for a in [fade, blur] {
+            a.keyTimes = [0, mid, 1]
+            a.timingFunctions = [ease, ease]
+        }
+        let group = CAAnimationGroup()
+        group.animations = [picture, fade, blur]
+        group.duration = total
+        return group
     }
 
     /** The shape's spring (CueArt.Motion), as Core Animation's mass-spring-damper. */
@@ -433,6 +470,9 @@ final class Cue {
 private func onMain<T>(_ work: () -> T) -> T {
     Thread.isMainThread ? work() : DispatchQueue.main.sync(execute: work)
 }
+
+/// The tag on every event this process makes, so the takeback watch can tell it from the person's own.
+let marker: Int64 = 0x0FF5C0
 
 /**
  * The one decision behind every real pointer and key event: it may go only
@@ -678,6 +718,10 @@ enum CueArt {
         static let stagger = 0.03
         static let contentIn = 0.22
         static let contentOut = 0.12
+        /// A label's swap when what the notice says changes: out, then in, never overlapping.
+        static let swapOut = 0.08
+        static let swapIn = 0.16
+        static let swapBlur = 2.0
         static let shrink = 0.2
         static let stillFade = 0.15
         static let blur = 3.0
@@ -725,10 +769,14 @@ enum CueArt {
 
     /// The content (28 pt: the thumbnail, and the two lines) with 14 pt above and below.
     static let height: CGFloat = 56
-    static let minWidth: CGFloat = 260
+    /// Line 1 is cut in the middle past this, so a long app name keeps its start and end.
+    static let titleRoom: CGFloat = 180
     static let maxWidth: CGFloat = 340
-    /// The window is a little wider than the widest pill; the rest of it is clear.
-    static let windowWidth: CGFloat = 350
+    /// The concave fillets where the shape meets the screen's edges (its top into the left bezel, its right side into the bottom one), as the notch flares into its bezel.
+    static let fillet: CGFloat = 10
+    /// The window holds the widest pill and both fillets; the rest of it is clear (and click-through).
+    static let windowWidth: CGFloat = maxWidth + fillet
+    static let windowHeight: CGFloat = height + fillet
     /// The inner (top-right) corner's radius.
     static let innerRadius: CGFloat = 14
     /// The pill image's own width: the nine-slice stretches its middle point.
@@ -762,18 +810,22 @@ enum CueArt {
     static func outerRadius(builtIn: Bool) -> CGFloat { builtIn ? 10 : 6 }
 
     static func width(of c: CueContent) -> CGFloat {
-        let text = max((c.title as NSString).size(withAttributes: [.font: title]).width, (c.recordingSince == nil ? 0 : 10) + (c.line2 as NSString).size(withAttributes: [.font: subtitle]).width)
-        return min(maxWidth, max(minWidth, (left + icon + gap + text + thumbGap + thumbSize.width + right).rounded(.up)))
+        let line1 = min(titleRoom, (c.title as NSString).size(withAttributes: [.font: title]).width.rounded(.up))
+        let text = max(line1, (c.recordingSince == nil ? 0 : 10) + (c.line2 as NSString).size(withAttributes: [.font: subtitle]).width.rounded(.up))
+        return min(maxWidth, (left + icon + gap + text + thumbRoom(c.thumbnail) + right).rounded(.up))
     }
 
     /// The icon's layer: its 24 pt column, with room right and below for the "+1" badge.
     static var iconFrame: CGRect { CGRect(x: left, y: 0, width: icon + 8, height: height) }
 
-    /** The two lines' layer, from right of the icon to the gap before the thumbnail. */
-    static func textFrame(width: CGFloat) -> CGRect {
+    /** The two lines' layer, from right of the icon to the gap before the thumbnail (or to the right inset, with none). */
+    static func textFrame(width: CGFloat, thumbnail: Bool = true) -> CGRect {
         let x = left + icon + gap
-        return CGRect(x: x, y: 0, width: max(0, width - x - thumbGap - thumbSize.width - right), height: height)
+        return CGRect(x: x, y: 0, width: max(0, width - x - thumbRoom(thumbnail) - right), height: height)
     }
+
+    /** What the thumbnail takes from the text's room: its gap and its width, or nothing when there is none. */
+    private static func thumbRoom(_ thumbnail: Bool) -> CGFloat { thumbnail ? thumbGap + thumbSize.width : 0 }
 
     /** Where the thumbnail sits in a pill `width` wide: at its right, centred on its height. */
     static func thumbFrame(width: CGFloat) -> CGRect {
@@ -783,45 +835,58 @@ enum CueArt {
     /**
      * The black quarter-pill: square where it meets the screen's left and
      * bottom edges, its outer (bottom-left) corner the display's, its inner
-     * (top-right) corner 14 pt. Near black at the screen edges and a little
-     * lighter and clearer toward the inside, so it melts into the bezel, with
-     * a 0.5 pt line of white at 8% along the inner edges only.
+     * (top-right) corner 14 pt. Solid opaque #000000 throughout, so it reads
+     * as the bezel itself. Where it meets the screen's edges it flares into
+     * the bezel with a 10 pt concave fillet: its top edge curves up into the
+     * left bezel, its right side out into the bottom one. One path, tangent
+     * at every join. A 0.5 pt line of white at 8% runs along the inner edges
+     * and fades out over each fillet, so none is drawn along the bezel.
+     *
+     * The image is `width + fillet` by `height + fillet`: the body is the
+     * box from the origin, and the fillets reach past it along each edge.
      */
     static func pill(width: CGFloat, outer: CGFloat, scale: CGFloat) -> CGImage? {
-        let h = height, r = innerRadius
-        guard let context = canvas(CGSize(width: width, height: h), scale: scale) else { return nil }
+        let h = height, r = innerRadius, f = fillet
+        guard let context = canvas(CGSize(width: width + f, height: h + f), scale: scale) else { return nil }
+        // Counter-clockwise from the bottom edge. Each tangent arc meets both its lines at a tangent.
         let shape = CGMutablePath()
         shape.move(to: CGPoint(x: outer, y: 0))
-        shape.addLine(to: CGPoint(x: width, y: 0))
-        shape.addLine(to: CGPoint(x: width, y: h - r))
-        shape.addArc(tangent1End: CGPoint(x: width, y: h), tangent2End: CGPoint(x: width - r, y: h), radius: r)
-        shape.addLine(to: CGPoint(x: 0, y: h))
+        shape.addLine(to: CGPoint(x: width + f, y: 0))
+        shape.addArc(tangent1End: CGPoint(x: width, y: 0), tangent2End: CGPoint(x: width, y: h), radius: f)
+        shape.addArc(tangent1End: CGPoint(x: width, y: h), tangent2End: CGPoint(x: 0, y: h), radius: r)
+        shape.addArc(tangent1End: CGPoint(x: 0, y: h), tangent2End: CGPoint(x: 0, y: h + f), radius: f)
         shape.addLine(to: CGPoint(x: 0, y: outer))
         if outer > 0 { shape.addArc(tangent1End: .zero, tangent2End: CGPoint(x: outer, y: 0), radius: outer) } else { shape.addLine(to: .zero) }
         shape.closeSubpath()
-        context.saveGState()
         context.addPath(shape)
-        context.clip()
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        // Bottom edge to top: the bezel's black into a near-black that lets a little of the desktop through.
-        if let up = CGGradient(colorsSpace: space, colors: [CGColor(gray: 0, alpha: 1), CGColor(srgbRed: 0.075, green: 0.075, blue: 0.08, alpha: 0.9)] as CFArray, locations: [0, 1]) {
-            context.drawLinearGradient(up, start: .zero, end: CGPoint(x: 0, y: h), options: [])
-        }
-        // And the left edge back to the bezel's black over its first 14 pt.
-        if let side = CGGradient(colorsSpace: space, colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)] as CFArray, locations: [0, 1]) {
-            context.drawLinearGradient(side, start: .zero, end: CGPoint(x: 14, y: 0), options: [])
-        }
-        context.restoreGState()
-        // The inner edges' hairline: the top, the inner corner and the right side. None on the bezel side.
-        let line = CGMutablePath()
-        line.move(to: CGPoint(x: 0, y: h - 0.25))
-        line.addLine(to: CGPoint(x: width - r, y: h - 0.25))
-        line.addArc(tangent1End: CGPoint(x: width - 0.25, y: h - 0.25), tangent2End: CGPoint(x: width - 0.25, y: h - r), radius: r - 0.25)
-        line.addLine(to: CGPoint(x: width - 0.25, y: 0))
-        context.addPath(line)
-        context.setStrokeColor(CGColor(gray: 1, alpha: 0.08))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fillPath()
+        // The inner edges' hairline, 0.25 pt inside them: solid from fillet to fillet over the top, the inner corner and the right side.
+        let i: CGFloat = 0.25, line = CGColor(gray: 1, alpha: 0.08)
+        let edge = CGMutablePath()
+        edge.move(to: CGPoint(x: f, y: h - i))
+        edge.addArc(tangent1End: CGPoint(x: width - i, y: h - i), tangent2End: CGPoint(x: width - i, y: 0), radius: r - i)
+        edge.addLine(to: CGPoint(x: width - i, y: f))
+        context.addPath(edge)
+        context.setStrokeColor(line)
         context.setLineWidth(0.5)
         context.strokePath()
+        // Over each fillet it fades from 8% to nothing at the bezel.
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let fade = CGGradient(colorsSpace: space, colors: [line, CGColor(gray: 1, alpha: 0)] as CFArray, locations: [0, 1])!
+        let fillets: [(centre: CGPoint, from: CGFloat, to: CGFloat, start: CGPoint, end: CGPoint)] = [
+            (CGPoint(x: f, y: h + f), 1.5 * .pi, .pi, CGPoint(x: f, y: h), CGPoint(x: 0, y: h + f)),
+            (CGPoint(x: width + f, y: f), .pi, 1.5 * .pi, CGPoint(x: width, y: f), CGPoint(x: width + f, y: 0)),
+        ]
+        for arc in fillets {
+            context.saveGState()
+            context.addArc(center: arc.centre, radius: f + i, startAngle: arc.from, endAngle: arc.to, clockwise: arc.from > arc.to)
+            context.setLineWidth(0.5)
+            context.replacePathWithStrokedPath()
+            context.clip()
+            context.drawLinearGradient(fade, start: arc.start, end: arc.end, options: [])
+            context.restoreGState()
+        }
         return context.makeImage()
     }
 
@@ -832,7 +897,7 @@ enum CueArt {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         let box = CGRect(x: 0, y: (height - icon) / 2, width: icon, height: icon)
-        let picture = c.app.map { NSWorkspace.shared.icon(forFile: $0) } ?? NSImage(systemSymbolName: "rectangle.dashed", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 17, weight: .regular).applying(.init(paletteColors: [.white.withAlphaComponent(0.7)])))
+        let picture = c.app.map { NSWorkspace.shared.icon(forFile: $0) } ?? NSImage(systemSymbolName: c.symbol ?? "rectangle.dashed", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 17, weight: .regular).applying(.init(paletteColors: [.white.withAlphaComponent(0.7)])))
         if let picture {
             let size = c.app == nil ? picture.size : box.size
             picture.draw(in: CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height))
@@ -857,24 +922,26 @@ enum CueArt {
      * time while recording. Drawn in `textFrame`.
      */
     static func text(_ c: CueContent, scale: CGFloat) -> CGImage? {
-        let room = textFrame(width: width(of: c)).width
+        let room = textFrame(width: width(of: c), thumbnail: c.thumbnail).width
         guard room > 0, let context = canvas(CGSize(width: room, height: height), scale: scale) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         let cut = NSMutableParagraphStyle()
         cut.lineBreakMode = .byTruncatingTail
         // A line box's bottom is its baseline plus the font's (negative) descender.
-        func line(_ words: String, _ font: NSFont, _ colour: NSColor, x: CGFloat, baseline: CGFloat) {
-            (words as NSString).draw(in: CGRect(x: x, y: baseline + font.descender, width: room - x, height: (font.ascender - font.descender).rounded(.up)), withAttributes: [.font: font, .foregroundColor: colour, .paragraphStyle: cut])
+        let middle = NSMutableParagraphStyle()
+        middle.lineBreakMode = .byTruncatingMiddle
+        func line(_ words: String, _ font: NSFont, _ colour: NSColor, x: CGFloat, baseline: CGFloat, width: CGFloat, style: NSParagraphStyle) {
+            (words as NSString).draw(in: CGRect(x: x, y: baseline + font.descender, width: width, height: (font.ascender - font.descender).rounded(.up)), withAttributes: [.font: font, .foregroundColor: colour, .paragraphStyle: style])
         }
-        line(c.title, title, NSColor.white.withAlphaComponent(c.state == .handsOff ? 1 : 0.9), x: 0, baseline: baseline1)
+        line(c.title, title, NSColor.white.withAlphaComponent(c.state == .handsOff ? 1 : 0.9), x: 0, baseline: baseline1, width: min(room, titleRoom), style: middle)
         var x2: CGFloat = 0
         if c.recordingSince != nil {
             red.setFill()
             NSBezierPath(ovalIn: CGRect(x: 0, y: baseline2 + 0.5, width: 6, height: 6)).fill()
             x2 = 10
         }
-        line(c.line2, subtitle, NSColor.white.withAlphaComponent(0.6), x: x2, baseline: baseline2)
+        line(c.line2, subtitle, NSColor.white.withAlphaComponent(0.6), x: x2, baseline: baseline2, width: room - x2, style: cut)
         NSGraphicsContext.restoreGraphicsState()
         return context.makeImage()
     }
@@ -914,12 +981,13 @@ func noticePreview(_ args: [String]) -> Never {
     let textEdit = "/System/Applications/TextEdit.app"
     let started = Date().addingTimeInterval(-12)
     let looks: [(String, CueContent)] = [
-        ("setting-up", CueContent(state: .inputFree, title: "Hidden monitor up", subtitle: "Offscreen · your screen is untouched")),
-        ("input-free", CueContent(state: .inputFree, title: "Testing TextEdit", subtitle: "Offscreen · your screen is untouched", app: textEdit)),
-        ("two-apps", CueContent(state: .inputFree, title: "Testing TextEdit", subtitle: "Offscreen · your screen is untouched", app: textEdit, more: 1)),
+        ("setting-up", CueContent(state: .inputFree, title: "Setting up a hidden monitor", subtitle: "Starting")),
+        ("input-free", CueContent(state: .inputFree, title: "Testing TextEdit", subtitle: "Offscreen", app: textEdit)),
+        ("two-apps", CueContent(state: .inputFree, title: "Testing TextEdit", subtitle: "Offscreen", app: textEdit, more: 1)),
+        ("long-name", CueContent(state: .inputFree, title: "Testing Visual Studio Code - Insiders", subtitle: "Offscreen", app: textEdit)),
         ("recording", CueContent(state: .inputFree, title: "Recording TextEdit", subtitle: "", app: textEdit, recordingSince: started)),
-        ("hands-off", CueContent(state: .handsOff, title: "Driving TextEdit", subtitle: "Hands off · keep off the keyboard", app: textEdit)),
-        ("done", CueContent(state: .inputFree, title: "Offscreen is done", subtitle: "Your screen is back")),
+        ("hands-off", CueContent(state: .handsOff, title: "Driving TextEdit", subtitle: "Hands off", app: textEdit)),
+        ("done", CueContent(state: .inputFree, title: "Offscreen is done", subtitle: "Done")),
     ]
     let desktops: [(String, CGColor, CGColor)] = [
         ("light", CGColor(srgbRed: 0.93, green: 0.92, blue: 0.9, alpha: 1), CGColor(srgbRed: 0.80, green: 0.85, blue: 0.93, alpha: 1)),
@@ -936,6 +1004,15 @@ func noticePreview(_ args: [String]) -> Never {
         }
     }
     if let sheet = grid(stills, columns: desktops.count, byColumn: true) { savePNG(sheet, folder.appendingPathComponent("sheet.png")) }
+    // Each place the shape meets the screen's edge, at 4x, so the fillets' curve can be checked.
+    let still = stills[looks.firstIndex { $0.0 == "input-free" }!]
+    let junctions: [(String, CGPoint)] = [
+        ("top", CGPoint(x: corner.bezel, y: corner.bezel + CueArt.height)),
+        ("right", CGPoint(x: corner.bezel + CueArt.width(of: looks[1].1), y: corner.bezel)),
+    ]
+    for (name, point) in junctions {
+        if let zoom = junction(still, at: point, scale: corner.scale) { savePNG(zoom, folder.appendingPathComponent("junction-\(name)-4x.png")) }
+    }
     // The motion, on the light desktop: the way in and the way out at 60 fps.
     let motion = folder.appendingPathComponent("motion")
     let frames = motion.appendingPathComponent("frames")
@@ -948,7 +1025,10 @@ func noticePreview(_ args: [String]) -> Never {
         (0...Int((seconds * 60).rounded())).compactMap { n in corner.draw(look, low, high, crop: crop, motion: CueArt.Motion.at(Double(n) / 60, entering: entering)) }
     }
     let enter = render(entering: true, seconds: inLength), leave = render(entering: false, seconds: outLength)
-    for (name, set) in [("enter", enter), ("exit", leave)] {
+    // A change of what it says (setting up, then testing an app): the width springs while the labels swap in sequence.
+    let swapLength = 0.45
+    let swap = (0...Int((swapLength * 60).rounded())).compactMap { n in corner.draw(look, low, high, crop: crop, swap: (looks[0].1, Double(n) / 60)) }
+    for (name, set) in [("enter", enter), ("exit", leave), ("swap", swap)] {
         if let strip = grid(set, columns: 6, byColumn: false) { savePNG(strip, motion.appendingPathComponent("\(name)-strip.png")) }
         let eight = (0..<8).map { set[Int((Double($0) / 7 * Double(set.count - 1)).rounded())] }
         if let sheet = grid(eight, columns: 4, byColumn: false) { savePNG(sheet, motion.appendingPathComponent("\(name)-sheet.png")) }
@@ -963,7 +1043,7 @@ func noticePreview(_ args: [String]) -> Never {
     loop += Array(repeating: empty, count: 18)
     for (n, frame) in loop.enumerated() { if let frame { savePNG(frame, frames.appendingPathComponent(String(format: "%04d.png", n))) } }
     print("notice preview: \(stills.count) looks (\(looks.map(\.0).joined(separator: ", ")); light and dark) and sheet.png in \(folder.path)")
-    print("motion: enter \(enter.count) frames, exit \(leave.count) frames (strips and 8-frame sheets) in \(motion.path)")
+    print("motion: enter \(enter.count) frames, exit \(leave.count) frames, swap \(swap.count) frames (strips and 8-frame sheets) in \(motion.path)")
     print("3 s loop: ffmpeg -y -framerate 60 -i '\(frames.path)/%04d.png' -c:v libx264 -pix_fmt yuv420p -crf 16 '\(motion.appendingPathComponent("notice-enter-exit.mp4").path)'")
     exit(0)
 }
@@ -977,13 +1057,30 @@ private struct Corner {
 
     init(thumbnail: CGImage?) { self.thumbnail = thumbnail }
 
-    func draw(_ look: CueContent, _ low: CGColor, _ high: CGColor, crop: CGSize, motion: (shape: Double, parts: [(opacity: Double, blur: Double, scale: Double)])? = nil) -> CGImage? {
+    /**
+     * With `swap`, the moment `t` seconds into a change from `swap.from` to
+     * `look`: the width on the shape's spring, and the labels swapped in
+     * sequence (the old ones out over `swapOut`, then the new ones in), each
+     * at its own drawn size, as the window does it.
+     */
+    func draw(_ look: CueContent, _ low: CGColor, _ high: CGColor, crop: CGSize, motion: (shape: Double, parts: [(opacity: Double, blur: Double, scale: Double)])? = nil, swap: (from: CueContent, t: Double)? = nil) -> CGImage? {
         let size = CGSize(width: crop.width + bezel, height: crop.height + bezel)
         let radius = CueArt.outer
-        let w = CueArt.width(of: look)
+        var w = CueArt.width(of: look)
+        var labels = look
+        var motion = motion
+        if let swap {
+            let was = CueArt.width(of: swap.from)
+            w = was + (w - was) * CueArt.Motion.spring(swap.t)
+            let out = swap.t < CueArt.Motion.swapOut
+            let e = out ? CueArt.Motion.bezier(CueArt.Motion.smooth, swap.t / CueArt.Motion.swapOut) : CueArt.Motion.bezier(CueArt.Motion.smooth, (swap.t - CueArt.Motion.swapOut) / CueArt.Motion.swapIn)
+            let label = (opacity: out ? 1 - e : e, blur: CueArt.Motion.swapBlur * (out ? e : 1 - e), scale: 1.0)
+            if out { labels = swap.from }
+            motion = (1, [label, label, (1, 0, 1)])
+        }
         // The screen's own rounded corner clips the pill, as the display's corner does on the Mac (two equal arcs drawn over each other leave a hairline of desktop).
         guard let context = CueArt.canvas(size, scale: scale), let body = CueArt.pill(width: w, outer: 0, scale: scale),
-              let icon = CueArt.icon(look, scale: scale), let text = CueArt.text(look, scale: scale) else { return nil }
+              let icon = CueArt.icon(labels, scale: scale), let text = CueArt.text(labels, scale: scale) else { return nil }
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fill(CGRect(origin: .zero, size: size))
         context.saveGState()
@@ -993,14 +1090,17 @@ private struct Corner {
             context.drawLinearGradient(wash, start: CGPoint(x: bezel, y: bezel), end: CGPoint(x: size.width, y: size.height), options: [])
         }
         let shape = motion?.shape ?? 1
-        let pill = CGRect(x: bezel, y: bezel, width: w, height: CueArt.height)
+        let pill = CGRect(x: bezel, y: bezel, width: w + CueArt.fillet, height: CueArt.height + CueArt.fillet)
         part(body, in: pill, opacity: 1, blur: 0, scale: shape, context)
         let still = (opacity: 1.0, blur: 0.0, scale: 1.0)
         let parts = motion?.parts ?? [still, still, still]
-        let frames = [CueArt.iconFrame, CueArt.textFrame(width: w), CueArt.thumbFrame(width: w)].map { $0.offsetBy(dx: bezel, dy: bezel) }
+        // A label is drawn at its own size from its frame's left, as the window's labels are (contentsGravity left).
+        let textBox = CueArt.textFrame(width: CueArt.width(of: look), thumbnail: look.thumbnail)
+        let textSize = CGSize(width: CGFloat(text.width) / scale, height: CGFloat(text.height) / scale)
+        let frames = [CueArt.iconFrame, CGRect(origin: textBox.origin, size: textSize), CueArt.thumbFrame(width: w)].map { $0.offsetBy(dx: bezel, dy: bezel) }
         // The content is clipped to the shape's reach, as the window's stage layer clips it.
         context.clip(to: CGRect(x: bezel, y: bezel, width: w * shape, height: CueArt.height * shape))
-        for (image, (frame, p)) in zip([icon, text, thumbnailPart() ?? icon], zip(frames, parts)) where p.opacity > 0.001 {
+        for (image, (frame, p)) in zip([icon, text] + (look.thumbnail ? [thumbnailPart() ?? icon] : []), zip(frames, parts)) where p.opacity > 0.001 {
             part(image, in: frame, opacity: p.opacity, blur: p.blur, scale: p.scale, context)
         }
         context.restoreGState()
@@ -1047,6 +1147,18 @@ private struct Corner {
     }
 }
 
+/** A 40 pt square of a still around `point` (points from its bottom-left), its pixels enlarged 4x with no smoothing. */
+private func junction(_ image: CGImage, at point: CGPoint, scale: CGFloat) -> CGImage? {
+    let side: CGFloat = 40, zoom = 4
+    // Pixels from the top-left, with the junction 10 pt in from the crop's left and bottom edges.
+    let crop = CGRect(x: (point.x - side / 4) * scale, y: CGFloat(image.height) - (point.y + side * 3 / 4) * scale, width: side * scale, height: side * scale)
+    guard let piece = image.cropping(to: crop),
+          let context = CGContext(data: nil, width: piece.width * zoom, height: piece.height * zoom, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.interpolationQuality = .none
+    context.draw(piece, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+    return context.makeImage()
+}
+
 /** Lays images out in a grid on mid-grey, 24 px apart: down each column first, or along each row. */
 private func grid(_ images: [CGImage], columns: Int, byColumn: Bool) -> CGImage? {
     guard let first = images.first else { return nil }
@@ -1081,93 +1193,4 @@ private func savePNG(_ image: CGImage, _ file: URL) {
     guard let out = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil) else { return }
     CGImageDestinationAddImage(out, image, nil)
     CGImageDestinationFinalize(out)
-}
-
-/** `offscreen selftest`: proves the gate's rule, the takeback, the monitor's corner, the pointer fence and the profile guard from numbers alone. No event is posted and no window is made. Never returns. */
-func selftest() -> Never {
-    var failed = 0
-    func check(_ ok: Bool, _ what: String) {
-        print("\(ok ? "PASS" : "FAIL")  \(what)")
-        if !ok { failed += 1 }
-    }
-    let now = 1000.0
-    func shown(_ state: CueState, for seconds: Double = 10, checked ago: Double = 0.1) -> InputGate.Shown {
-        InputGate.Shown(state: state, since: now - seconds, checked: now - ago)
-    }
-    print("the gate every pointer and key event goes through:")
-    check(InputGate.refusal(for: nil, at: now) == "no notice on screen: no input sent", "no notice on screen: a send is refused")
-    check(InputGate.refusal(for: shown(.inputFree), at: now) != nil, "an input-free notice showing: a send is refused")
-    check(InputGate.refusal(for: shown(.handsOff), at: now) == nil, "the hands-off notice showing: a send is allowed")
-    check(InputGate.refusal(for: shown(.handsOff, for: 0.1), at: now) != nil, "the hands-off notice 0.1 s old, still fading in: refused")
-    check(InputGate.refusal(for: shown(.handsOff, checked: 5), at: now) != nil, "a hands-off notice nobody has checked for 5 s: refused")
-    // This process has made no notice, so the live gate (what `CGEvent.send` asks) must say no. Nothing is posted here.
-    check(!InputGate.pass() && !InputGate.sentAny && InputGate.refused != nil, "this process, with no notice window: the live gate refuses and records why")
-    print("the one pointer move an input-free mode may make (back to where a display change took it from):")
-    check(InputGate.restoreRefusal(for: nil, at: now) != nil, "no notice on screen: the pointer is not put back")
-    check(InputGate.restoreRefusal(for: shown(.inputFree), at: now) == nil, "an input-free notice showing: it may be put back")
-    print("whose input an event is (events made here and never posted; a hardware event carries process id 0):")
-    func event(_ type: CGEventType, key: CGKeyCode = 0, tagged: Bool = false, hardware: Bool = true, dx: Int64 = 0, momentum: Int64 = 0) -> CGEvent? {
-        let e: CGEvent?
-        switch type {
-        case .keyDown: e = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)
-        case .scrollWheel: e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 10, wheel2: 0, wheel3: 0)
-        default: e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: 100, y: 100), mouseButton: .left)
-        }
-        if tagged { e?.setIntegerValueField(.eventSourceUserData, value: marker) }
-        if hardware { e?.setIntegerValueField(.eventSourceUnixProcessID, value: 0) }
-        e?.setIntegerValueField(.mouseEventDeltaX, value: dx)
-        e?.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        return e
-    }
-    func persons(_ e: CGEvent?, _ watch: inout Takeback, at t: Double = now) -> Bool { e.map { watch.persons($0, at: t) != nil } ?? false }
-    var watch = Takeback()
-    check(persons(event(.keyDown, key: 0), &watch), "an untagged key down: the person's, the action stops")
-    check(!persons(event(.keyDown, key: 0, tagged: true), &watch), "the same key with offscreen's tag: offscreen's")
-    check(!persons(event(.keyDown, key: 0, hardware: false), &watch), "a key with no tag but this process's id: offscreen's")
-    check(!persons(event(.keyDown, key: 53), &watch), "one untagged Esc: not a takeback (Esc Esc keeps its own rule)")
-    check(persons(event(.leftMouseDown), &watch) && persons(event(.rightMouseDown), &watch), "an untagged mouse button down: the person's")
-    check(!persons(event(.leftMouseDown, tagged: true), &watch), "a tagged mouse button down: offscreen's")
-    check(persons(event(.scrollWheel), &watch), "an untagged scroll: the person's")
-    check(!persons(event(.scrollWheel, momentum: 2), &watch), "the momentum of a flick that ended before: not a takeback")
-    check(!persons(event(.scrollWheel, tagged: true), &watch), "a tagged scroll: offscreen's")
-    watch = Takeback()
-    check(!persons(event(.mouseMoved, dx: 8), &watch), "the pointer moved 8 pt by the person: under 12, the action goes on")
-    check(persons(event(.mouseMoved, dx: 8), &watch, at: now + 0.1), "8 pt more a tenth of a second later (16 in all): the person's")
-    watch = Takeback()
-    check(!persons(event(.mouseMoved, dx: 8), &watch) && !persons(event(.mouseMoved, dx: 8), &watch, at: now + 2), "8 pt, a 2 s pause, 8 pt: two bumps, not a hand")
-    watch = Takeback()
-    check(!persons(event(.leftMouseDragged, tagged: true, dx: 400), &watch), "a tagged 400 pt drag: offscreen's")
-    check(marker != 0, "the tag is not zero (an untagged event reads zero)")
-    print("where the fake monitor goes:")
-    let size = CGSize(width: 1440, height: 900)
-    let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
-    let layouts: [(String, [CGRect])] = [
-        ("one display", [main]),
-        ("a second display to the right", [main, CGRect(x: 1728, y: -200, width: 2560, height: 1440)]),
-        ("a second display to the left, lower", [main, CGRect(x: -2560, y: 300, width: 2560, height: 1440)]),
-        ("a second display above, flush left", [main, CGRect(x: 0, y: -1440, width: 2560, height: 1440)]),
-    ]
-    for (label, displays) in layouts {
-        guard let origin = FakeMonitor.corner(for: size, beside: displays) else {
-            check(false, "\(label): a place was found")
-            continue
-        }
-        let fake = CGRect(origin: origin, size: size)
-        let apart = displays.allSatisfy { !$0.intersects(fake) }
-        let meets = displays.contains { $0.minX == fake.maxX && $0.minY == fake.maxY }
-        check(apart && meets && FakeMonitor.sharedEdge(fake, displays) == 0, "\(label): at \(Int(origin.x)), \(Int(origin.y)) it meets the others at one corner and shares no edge")
-    }
-    check(FakeMonitor.sharedEdge(CGRect(x: -1440, y: 0, width: 1440, height: 900), [main]) == 900, "the old place (left of the main display, tops level) shares 900 pt of edge: this check can tell")
-    print("the fence that keeps the person's pointer off the hidden monitor:")
-    let hidden = CGRect(x: -1440, y: 0, width: 1440, height: 900)
-    let back = Fence.nearest(CGPoint(x: -3, y: 400), in: [main])
-    check(back.map { main.contains($0) && hypot($0.x, $0.y - 400) < 2 } == true, "a pointer 3 pt onto a monitor left of the main display goes back just inside the main display's left edge")
-    check(Fence.inside(CGPoint(x: -3, y: 400), hidden) && !Fence.inside(CGPoint(x: 3, y: 400), hidden), "inside the hidden monitor is told from inside the main display")
-    print("which profile folders a run may kill processes under:")
-    let home = FileManager.default.homeDirectoryForCurrentUser.path
-    check(profileRefusal("/") != nil && profileRefusal(home) != nil && profileRefusal(home + "/Library/Application Support/SomeApp") != nil, "/, the home folder and a real app's own profile are refused")
-    check(profileRefusal("relative/dir") != nil, "a relative path is refused")
-    check(profileRefusal(home + "/.offscreen/profiles/someapp") == nil && profileRefusal("/tmp/offscreen-someapp") == nil, "a folder under ~/.offscreen/profiles or /tmp is allowed")
-    print(failed == 0 ? "selftest: PASS" : "selftest: \(failed) FAILED")
-    exit(failed == 0 ? 0 : 1)
 }
