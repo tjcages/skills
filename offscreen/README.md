@@ -1,14 +1,18 @@
 # Offscreen
 
-![System Settings › Displays listing a second display named Offscreen beside the built-in one, with the offscreen notice in the bottom-left corner of the screen: "Testing TextEdit", "Offscreen"](assets/hero.png)
+[![A 20 second demo: a prompt is sent, the notice grows out of the screen's corner, its thumbnail opens into the hidden monitor where an app is clicked and typed into by itself, then both screens side by side, the Displays settings, and the notice leaving](assets/demo.webp)](assets/demo.mp4)
+
+<sub>The hidden monitor and the Displays settings are real recordings. "Your screen" is drawn, and the pointer on the hidden monitor was added in the edit. [Full quality](assets/demo.mp4)</sub>
 
 Test, drive or record a Mac app on a hidden monitor, so your own screen, pointer, keyboard and focus are never taken over. An agent can run a dev build, a third-party app or a screen recording while you keep working.
 
 ## Status
 
-**v0.1.0, thin dogfood.** Smoke-tested on one Mac (macOS 27.2) with TextEdit: up, launch, screenshots, a 60 fps recording with 0 dropped frames, typing through Accessibility and by pid, down twice, and cleanup after a SIGKILL. The `--hands-off` path (the real pointer and keyboard) has not been run yet.
+**v0.1.0, thin dogfood.** Smoke-tested on one Mac (macOS 27.2) with TextEdit: up, launch, screenshots, a 60 fps recording with 0 dropped frames, typing through Accessibility and by pid, down twice, and cleanup after a SIGKILL. The `--hands-off` path (the real pointer and keyboard) has not been run yet. Neither has `record start --with-main`, which also films your main display.
 
 ## What it does
+
+![System Settings › Displays listing a second display named Offscreen beside the built-in one, with the offscreen notice in the bottom-left corner of the screen: "Testing TextEdit", "Offscreen"](assets/hero.png)
 
 - Makes a virtual display that only screenshots and recordings can see, at one corner of your displays so your pointer cannot slide onto it.
 - Launches apps there hidden and in the background, places their windows before they show, and keeps them there.

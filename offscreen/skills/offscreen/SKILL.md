@@ -36,6 +36,10 @@ gate, the takeback, the monitor's corner and the profile guard with no input.
   that is not the run's, and the monitor's menu bar is covered. Use fixture
   data and throwaway projects. Delete any picture that caught the person's
   own things.
+- **The person's own screen is recorded only with their go, every time.**
+  `record start --with-main` films their main display with everything on
+  it. Ask in chat for that recording, use it only for what they agreed to,
+  and delete what you do not need.
 - **The notice is up whenever the hidden monitor exists.** The daemon shows
   it first and takes it away last. There is no flag to hide it.
 - **Cleanup always runs.** `down` when done. If the daemon is killed, its
@@ -122,6 +126,7 @@ const { chromium } = require("playwright");
 | `adopt <pid\|app>` | Moves a running app's main window over; `down` puts it back |
 | `shot [--out f.png] [--window app]` | The hidden monitor (or one window) at 2x, other processes' windows left out |
 | `record start [--out f.mov] [--fps 60]` / `record stop` | ScreenCaptureKit at a constant rate; stop prints frames, dropped, late, worst gap |
+| `record start … --with-main [--main-out f.mov]` | Also records the person's main display (every window, the notice and the pointer) in the same process; stop prints both files and both frame-0 times on the uptime clock. Only with the person's go in chat, each time |
 | `tree <app>` | Every named element, with its role and centre in monitor points |
 | `press <app> "A>B"` | Presses each named element in turn (Accessibility) |
 | `setvalue <app> <field> <text>` | Sets a field by identifier, title, placeholder, role (`AXTextArea`) or `focused`, and reads it back |

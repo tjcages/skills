@@ -9,7 +9,7 @@
  *   offscreen launch <app or bundle path> [--profile <dir>] [--open <file>] [--frame x,y,w,h] [-- args…]
  *   offscreen adopt <pid|app>
  *   offscreen shot [--out file.png] [--window <app>]
- *   offscreen record start [--out file.mov] [--fps 60] | record stop
+ *   offscreen record start [--out file.mov] [--fps 60] [--with-main [--main-out file.mov]] | record stop
  *   offscreen tree <app>
  *   offscreen press <app> <name[>name…]>
  *   offscreen setvalue <app> <field> <text>
@@ -359,11 +359,14 @@ func record(_ args: [String]) -> Never {
         let file = URL(fileURLWithPath: option(args, "out") ?? "offscreen-\(stamp()).mov", relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).path
         let fps = Int(option(args, "fps") ?? "60") ?? 60
         guard (1...120).contains(fps) else { fatal("--fps is 1 to 120") }
+        // The person's own main display too, only when asked: it shows their windows (SKILL.md: their go, every time).
+        let main = args.contains("--with-main") ? URL(fileURLWithPath: option(args, "main-out") ?? (file as NSString).deletingPathExtension + "-main.mov", relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).path : nil
+        if option(args, "main-out") != nil, main == nil { fatal("--main-out goes with --with-main") }
         try? FileManager.default.removeItem(at: Store.recordReport)
         FileManager.default.createFile(atPath: Store.recordLog.path, contents: nil)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
-        p.arguments = ["_record", file, String(fps)]
+        p.arguments = ["_record", file, String(fps)] + (main.map { [$0] } ?? [])
         p.standardInput = FileHandle.nullDevice
         let log = try? FileHandle(forWritingTo: Store.recordLog)
         p.standardOutput = log
@@ -377,7 +380,7 @@ func record(_ args: [String]) -> Never {
             $0.recordFile = file
             $0.lastUsed = Date().timeIntervalSince1970
         }
-        print("recording the hidden monitor at \(fps) fps to \(file) (pid \(p.processIdentifier)); `offscreen record stop` ends it")
+        print("recording the hidden monitor at \(fps) fps to \(file)\(main.map { ", and your main display to \($0)" } ?? "") (pid \(p.processIdentifier)); `offscreen record stop` ends it")
         exit(0)
     case "stop":
         guard let s = Store.read(), let r = s.recorder else { fatal("no recording is running") }
@@ -393,10 +396,21 @@ func record(_ args: [String]) -> Never {
         guard let data = try? Data(contentsOf: Store.recordReport), let report = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             fatal("the recorder left no report: \((try? String(contentsOf: Store.recordLog, encoding: .utf8)) ?? "")")
         }
-        print("recorded \(s.recordFile ?? "?"): \(report["frames"] ?? 0) frames (\(report["seconds"] ?? 0) s at \(report["fps"] ?? 0) fps), \(report["dropped"] ?? 0) dropped, \(report["late"] ?? 0) late, worst gap \(report["worstGapMs"] ?? 0) ms, \(report["codec"] ?? "?")\((report["ok"] as? Bool) == true ? "" : ", NOT OK")")
-        exit((report["ok"] as? Bool) == true ? 0 : 1)
+        func line(_ r: [String: Any]) -> String {
+            "\(r["file"] ?? "?"): \(r["frames"] ?? 0) frames (\(r["seconds"] ?? 0) s at \(r["fps"] ?? 0) fps), \(r["dropped"] ?? 0) dropped, \(r["late"] ?? 0) late, worst gap \(r["worstGapMs"] ?? 0) ms, \(r["codec"] ?? "?")\((r["ok"] as? Bool) == true ? "" : ", NOT OK")"
+        }
+        print("recorded \(line(report))")
+        var ok = (report["ok"] as? Bool) == true
+        if let main = report["main"] as? [String: Any] {
+            print("recorded \(line(main))")
+            if let m = main["frame0"] as? Double, let h = report["frame0"] as? Double {
+                print("frame 0: hidden monitor at uptime \(h) s, main display at \(m) s (\(String(format: "%+.4f", m - h)) s)")
+            }
+            ok = ok && (main["ok"] as? Bool) == true
+        }
+        exit(ok ? 0 : 1)
     default:
-        fatal("usage: offscreen record start [--out file.mov] [--fps 60] | record stop")
+        fatal("usage: offscreen record start [--out file.mov] [--fps 60] [--with-main [--main-out file.mov]] | record stop")
     }
 }
 
@@ -516,9 +530,19 @@ func daemon(_ args: [String]) -> Never {
  */
 func recorder(_ args: [String]) -> Never {
     setsid()
-    guard args.count == 2, let fps = Int(args[1]), let s = Store.read() else { fatal("_record is started by `offscreen record start`") }
+    guard (2...3).contains(args.count), let fps = Int(args[1]), let s = Store.read() else { fatal("_record is started by `offscreen record start`") }
     guard let capture = Capture(display: s.display, file: URL(fileURLWithPath: args[0]), cursor: false, only: ours(s), fps: fps) else { fatal("could not start recording display \(s.display) (is Screen Recording allowed?)") }
-    guard capture.waitForFirstFrame(timeout: 10) != nil else { fatal("no picture came from display \(s.display) in 10 s") }
+    // With --with-main, the person's main display in this same process, every window included (the notice is the point),
+    // so both files' frame 0 are on one clock (uptime) and the report says how far apart they are.
+    let mainFile = args.count == 3 ? args[2] : nil
+    let main = mainFile.flatMap { Capture(display: CGMainDisplayID(), file: URL(fileURLWithPath: $0), cursor: true, fps: fps) }
+    if mainFile != nil, main == nil {
+        _ = capture.stop()
+        fatal("could not start recording your main display (is Screen Recording allowed?)")
+    }
+    guard let zero = capture.waitForFirstFrame(timeout: 10) else { fatal("no picture came from display \(s.display) in 10 s") }
+    let mainZero = main?.waitForFirstFrame(timeout: 10)
+    if main != nil, mainZero == nil { fatal("no picture came from your main display in 10 s") }
     print("frame 0 written")
     let queue = DispatchQueue(label: "offscreen.record")
     let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -531,10 +555,17 @@ func recorder(_ args: [String]) -> Never {
         let source = DispatchSource.makeSignalSource(signal: sig, queue: queue)
         source.setEventHandler {
             timer.cancel()
+            // Both streams end together, the hidden monitor's first.
             let report = capture.stop()
+            let mainReport = main?.stop()
             print("recording: \(report.summary)")
-            if let data = try? JSONSerialization.data(withJSONObject: report.json.merging(["fps": report.fps, "file": args[0]]) { a, _ in a }) { try? data.write(to: Store.recordReport, options: .atomic) }
-            exit(report.ok ? 0 : 1)
+            var json = report.json.merging(["fps": report.fps, "file": args[0], "frame0": round4(zero)]) { a, _ in a }
+            if let mainReport, let mainFile, let mainZero {
+                print("main display: \(mainReport.summary)")
+                json["main"] = mainReport.json.merging(["fps": mainReport.fps, "file": mainFile, "frame0": round4(mainZero)]) { a, _ in a }
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: json) { try? data.write(to: Store.recordReport, options: .atomic) }
+            exit(report.ok && mainReport?.ok != false ? 0 : 1)
         }
         source.resume()
         sources.append(source)
@@ -542,6 +573,9 @@ func recorder(_ args: [String]) -> Never {
     _ = sources
     dispatchMain()
 }
+
+/** Rounds to a tenth of a millisecond, for frame-0 times. */
+func round4(_ x: Double) -> Double { (x * 10000).rounded() / 10000 }
 
 /**
  * `_watch <daemon pid> <start>`, started by the daemon: checks five times a

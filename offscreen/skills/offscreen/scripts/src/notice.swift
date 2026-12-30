@@ -256,9 +256,8 @@ final class Cue {
         let width = CueArt.width(of: said)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if pill.name != "\(CueArt.outer)", let body = CueArt.pill(width: CueArt.sliceWidth, outer: CueArt.outer, scale: scale) {
+        if pill.contents == nil, let body = CueArt.pill(width: CueArt.sliceWidth, scale: scale) {
             pill.contents = body
-            pill.name = "\(CueArt.outer)"
             // Only a middle column stretches (on the plain top edge, clear of every corner and fillet): the rest keeps its shape.
             let full = CueArt.sliceWidth + CueArt.fillet
             pill.contentsCenter = CGRect(x: CueArt.sliceWidth / 2 / full, y: 0, width: 0.5 / full, height: 1)
@@ -307,8 +306,8 @@ final class Cue {
      * 1. The shape grows out of the screen's corner on a spring (response
      *    0.32 s, damping 0.82): width and height together, so its inner
      *    corner grows with it. It never fades; it is solid from its first
-     *    frame, the bezel extending. Its outer corner stays the display's
-     *    (the display's own rounded corner covers anything smaller).
+     *    frame, the bezel extending. Its outer corner is always the
+     *    screen's own, square.
      * 2. The icon, the text and the thumbnail follow 0.08 s after it starts,
      *    0.03 s apart: opacity 0 to 1, a 3 pt blur clearing, a scale of 0.96
      *    to 1 from each one's bottom-left, over 0.22 s.
@@ -785,11 +784,9 @@ enum CueArt {
     static let thumbSize = CGSize(width: 45, height: 28)
     static let thumbRadius: CGFloat = 5
 
-    /// The one inset: from the inner edges to the content, and from where the outer corner's curve ends.
+    /// The one inset, from every edge to the content.
     static let inset: CGFloat = 14
-    /// The outer corner's radius on the main display (`outerRadius`); the preview sets the built-in one.
-    static var outer: CGFloat = outerRadius(builtIn: CGDisplayIsBuiltin(CGMainDisplayID()) != 0)
-    private static var left: CGFloat { outer + inset }
+    private static let left: CGFloat = inset
     private static let right: CGFloat = inset
     private static let icon: CGFloat = 24
     /// Icon to text, and text to thumbnail.
@@ -801,13 +798,6 @@ enum CueArt {
     private static let title = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
     private static let subtitle = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     private static let red = NSColor(srgbRed: 1, green: 0x3B / 255.0, blue: 0x30 / 255.0, alpha: 1)
-
-    /**
-     * The display's own corner radius, so the pill's outer corner is the
-     * screen's. macOS gives no public value: about 10 pt on a MacBook's
-     * built-in display; external displays have square corners, so 6 pt.
-     */
-    static func outerRadius(builtIn: Bool) -> CGFloat { builtIn ? 10 : 6 }
 
     static func width(of c: CueContent) -> CGFloat {
         let line1 = min(titleRoom, (c.title as NSString).size(withAttributes: [.font: title]).width.rounded(.up))
@@ -833,9 +823,9 @@ enum CueArt {
     }
 
     /**
-     * The black quarter-pill: square where it meets the screen's left and
-     * bottom edges, its outer (bottom-left) corner the display's, its inner
-     * (top-right) corner 14 pt. Solid opaque #000000 throughout, so it reads
+     * The black quarter-pill: square in the screen's bottom-left corner (a
+     * MacBook's bottom corners are square, and a rounded one let a sliver of
+     * desktop through), its inner (top-right) corner 14 pt. Solid opaque #000000 throughout, so it reads
      * as the bezel itself. Where it meets the screen's edges it flares into
      * the bezel with a 10 pt concave fillet: its top edge curves up into the
      * left bezel, its right side out into the bottom one. One path, tangent
@@ -845,18 +835,16 @@ enum CueArt {
      * The image is `width + fillet` by `height + fillet`: the body is the
      * box from the origin, and the fillets reach past it along each edge.
      */
-    static func pill(width: CGFloat, outer: CGFloat, scale: CGFloat) -> CGImage? {
+    static func pill(width: CGFloat, scale: CGFloat) -> CGImage? {
         let h = height, r = innerRadius, f = fillet
         guard let context = canvas(CGSize(width: width + f, height: h + f), scale: scale) else { return nil }
         // Counter-clockwise from the bottom edge. Each tangent arc meets both its lines at a tangent.
         let shape = CGMutablePath()
-        shape.move(to: CGPoint(x: outer, y: 0))
+        shape.move(to: .zero)
         shape.addLine(to: CGPoint(x: width + f, y: 0))
         shape.addArc(tangent1End: CGPoint(x: width, y: 0), tangent2End: CGPoint(x: width, y: h), radius: f)
         shape.addArc(tangent1End: CGPoint(x: width, y: h), tangent2End: CGPoint(x: 0, y: h), radius: r)
         shape.addArc(tangent1End: CGPoint(x: 0, y: h), tangent2End: CGPoint(x: 0, y: h + f), radius: f)
-        shape.addLine(to: CGPoint(x: 0, y: outer))
-        if outer > 0 { shape.addArc(tangent1End: .zero, tangent2End: CGPoint(x: outer, y: 0), radius: outer) } else { shape.addLine(to: .zero) }
         shape.closeSubpath()
         context.addPath(shape)
         context.setFillColor(CGColor(gray: 0, alpha: 1))
@@ -977,7 +965,6 @@ func noticePreview(_ args: [String]) -> Never {
     }
     let folder = URL(fileURLWithPath: args[1])
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    CueArt.outer = CueArt.outerRadius(builtIn: true)
     let textEdit = "/System/Applications/TextEdit.app"
     let started = Date().addingTimeInterval(-12)
     let looks: [(String, CueContent)] = [
@@ -987,7 +974,7 @@ func noticePreview(_ args: [String]) -> Never {
         ("long-name", CueContent(state: .inputFree, title: "Testing Visual Studio Code - Insiders", subtitle: "Offscreen", app: textEdit)),
         ("recording", CueContent(state: .inputFree, title: "Recording TextEdit", subtitle: "", app: textEdit, recordingSince: started)),
         ("hands-off", CueContent(state: .handsOff, title: "Driving TextEdit", subtitle: "Hands off", app: textEdit)),
-        ("done", CueContent(state: .inputFree, title: "Offscreen is done", subtitle: "Done")),
+        ("done", CueContent(state: .inputFree, title: "Offscreen", subtitle: "Done")),
     ]
     let desktops: [(String, CGColor, CGColor)] = [
         ("light", CGColor(srgbRed: 0.93, green: 0.92, blue: 0.9, alpha: 1), CGColor(srgbRed: 0.80, green: 0.85, blue: 0.93, alpha: 1)),
@@ -1065,7 +1052,7 @@ private struct Corner {
      */
     func draw(_ look: CueContent, _ low: CGColor, _ high: CGColor, crop: CGSize, motion: (shape: Double, parts: [(opacity: Double, blur: Double, scale: Double)])? = nil, swap: (from: CueContent, t: Double)? = nil) -> CGImage? {
         let size = CGSize(width: crop.width + bezel, height: crop.height + bezel)
-        let radius = CueArt.outer
+        let radius: CGFloat = 10
         var w = CueArt.width(of: look)
         var labels = look
         var motion = motion
@@ -1078,8 +1065,8 @@ private struct Corner {
             if out { labels = swap.from }
             motion = (1, [label, label, (1, 0, 1)])
         }
-        // The screen's own rounded corner clips the pill, as the display's corner does on the Mac (two equal arcs drawn over each other leave a hairline of desktop).
-        guard let context = CueArt.canvas(size, scale: scale), let body = CueArt.pill(width: w, outer: 0, scale: scale),
+        // The drawn screen's corners are rounded: only the desktop is clipped to them, and the shape goes square over it.
+        guard let context = CueArt.canvas(size, scale: scale), let body = CueArt.pill(width: w, scale: scale),
               let icon = CueArt.icon(labels, scale: scale), let text = CueArt.text(labels, scale: scale) else { return nil }
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fill(CGRect(origin: .zero, size: size))
@@ -1091,7 +1078,11 @@ private struct Corner {
         }
         let shape = motion?.shape ?? 1
         let pill = CGRect(x: bezel, y: bezel, width: w + CueArt.fillet, height: CueArt.height + CueArt.fillet)
+        // The shape goes over the screen's clip, not inside it: its square corner covers the clip's soft edge,
+        // which would otherwise leave a grey hairline of desktop where the screen's arc meets the black.
+        context.restoreGState()
         part(body, in: pill, opacity: 1, blur: 0, scale: shape, context)
+        context.saveGState()
         let still = (opacity: 1.0, blur: 0.0, scale: 1.0)
         let parts = motion?.parts ?? [still, still, still]
         // A label is drawn at its own size from its frame's left, as the window's labels are (contentsGravity left).
