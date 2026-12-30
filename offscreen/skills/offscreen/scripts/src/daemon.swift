@@ -452,7 +452,7 @@ final class Daemon {
             }
             Store.clear()
             // d. The notice leaves last, then the lock.
-            cue?.say(CueContent(state: .inputFree, title: "Offscreen is done", subtitle: "Done"))
+            cue?.say(CueContent(state: .inputFree, title: "Offscreen", subtitle: "Done"))
             Thread.sleep(forTimeInterval: 2)
             cue?.close()
             Store.releaseLock()
