@@ -1,1 +1,0 @@
-../../shared/agent-trust.template.md
