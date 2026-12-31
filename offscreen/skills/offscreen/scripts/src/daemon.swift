@@ -258,10 +258,8 @@ final class Daemon {
         guard !isEnding else { return }
         guard let state = Store.read(), state.daemon == getpid() else { return end("its state file is gone or names another daemon") }
         if options.owner > 1, !alive(options.owner, ownerStart) { return end("the session that started it (\(options.ownerName), pid \(options.owner)) is gone") }
-        let recorderUp = state.recorder.map { alive($0.pid, $0.start) } ?? false
-        if options.idleMinutes > 0, !recorderUp, !acting, Date().timeIntervalSince1970 - state.lastUsed > options.idleMinutes * 60 {
-            return end("unused for \(Int(options.idleMinutes)) minutes")
-        }
+        let recordingSince = state.recorder.flatMap { alive($0.pid, $0.start) ? $0.start : nil }
+        if !acting, let why = Unused.reason(now: Date().timeIntervalSince1970, lastUsed: state.lastUsed, limit: options.idleMinutes, recordingSince: recordingSince) { return end(why) }
         // What the notice says follows the run: which app, whether it records. It redraws only on a change.
         if !acting { cue?.say(look()) }
         thumbnail?.keepOut(Set(state.launched.filter { alive($0.pid, $0.start) }.map(\.pid) + state.adopted.map(\.pid) + [getpid()]))
