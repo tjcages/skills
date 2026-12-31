@@ -44,8 +44,13 @@ gate, the takeback, the monitor's corner and the profile guard with no input.
   it first and takes it away last. There is no flag to hide it.
 - **Cleanup always runs.** `down` when done. If the daemon is killed, its
   watchdog cleans up within 0.2 s; if that is gone too, the next `up` or
-  `down` does it. A run also ends when the session that started it exits,
-  or after 30 minutes unused (`up --idle <min>`, 0 for never).
+  `down` does it. A run also ends when the session that started it exits.
+- **`down` as soon as a check is done**, not at the end of the task: the
+  notice is on the person's screen until then. Going back to code is a
+  `down`; the next `up` takes about 4 s. As a backstop a run ends by itself
+  5 minutes after the last offscreen command (`up --idle <min>`, 15 at most,
+  for a long step you drive some other way) and quits the apps it launched.
+  A recording holds it up to 30 minutes.
 - **One session at a time.** `up` refuses while another session holds the
   lock (`offscreen status` says who), and while another hidden-monitor tool
   holds `/tmp/director.lock`. Every other command, `down` included, refuses
@@ -119,7 +124,7 @@ const { chromium } = require("playwright");
 
 | Command | What it does |
 | --- | --- |
-| `up [--size 1440x900] [--scale 2] [--wallpaper png] [--idle 30] [--owner pid]` | Takes the lock, starts the daemon (monitor, notice, watchdog), prints the display ID and frame |
+| `up [--size 1440x900] [--scale 2] [--wallpaper png] [--idle 5] [--owner pid]` | Takes the lock, starts the daemon (monitor, notice, watchdog), prints the display ID and frame |
 | `down` | Recorder, launched apps and profile leftovers ended; monitor removed; adopted windows put back; state cleared. Safe to run twice |
 | `status` | Daemon, owner, monitor, notice, launched apps and their windows, recorder |
 | `launch <app\|bundle id\|.app> [--profile dir] [--open file] [--frame x,y,w,h] [-- args]` | New hidden instance, placed while hidden, held at the frame; quit if its window will not stay |

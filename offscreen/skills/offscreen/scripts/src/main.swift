@@ -99,7 +99,9 @@ func up(_ args: [String]) -> Never {
     let wallpaper = option(args, "wallpaper").map { URL(fileURLWithPath: $0, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).path }
     if let wallpaper, NSImage(contentsOfFile: wallpaper) == nil { fatal("--wallpaper \(wallpaper) is not an image") }
     let owner = option(args, "owner").flatMap { pid_t($0) }.map { ($0, parent(of: $0)?.name ?? "?") } ?? findOwner()
-    let idle = Double(option(args, "idle") ?? "30") ?? 30
+    let asked = option(args, "idle").flatMap { Double($0) }
+    let idle = Unused.limit(asked)
+    if let asked, asked != idle { print("--idle \(option(args, "idle") ?? ""): a run nobody uses ends after \(Unused.minutes(Unused.most)) at most, so the notice never stays up; using \(Unused.minutes(idle))") }
     let me = ["pid": getpid(), "start": startTime(getpid()) ?? 0, "owner": owner.0, "ownerName": owner.1, "cwd": FileManager.default.currentDirectoryPath, "since": ISO8601DateFormatter().string(from: Date())] as [String: Any]
     guard Store.takeLock(me) else { fatal("another session took the lock a moment ago; see `offscreen status`") }
     try? FileManager.default.createDirectory(at: Store.requests, withIntermediateDirectories: true)
@@ -121,7 +123,7 @@ func up(_ args: [String]) -> Never {
             let f = rect(s.frame)
             print("hidden monitor up: display \(s.display), \(Int(f.width))x\(Int(f.height)) pt at \(Int(f.minX)), \(Int(f.minY)) (global), scale \(s.scale)")
             print(s.sharedEdge > 0 ? "macOS would not put it at a corner: it shares \(Int(s.sharedEdge)) pt of edge with your display, so the fence puts your pointer back if it slides over" : "it meets your displays at one corner only: your pointer cannot slide onto it")
-            print("notice: input-free · owner: \(s.ownerName) pid \(s.owner) · ends after \(Int(s.idleMinutes)) min unused · state: \(Store.stateFile.path)")
+            print("notice: input-free · owner: \(s.ownerName) pid \(s.owner) · ends after \(Unused.minutes(s.idleMinutes)) unused · state: \(Store.stateFile.path)")
             exit(0)
         }
         if !p.isRunning { break }
@@ -172,7 +174,7 @@ func status() -> Never {
     print("daemon pid \(s.daemon) \(live ? "running" : "GONE (run `offscreen down`)") since \(s.since)")
     print("owner \(s.ownerName) pid \(s.owner) \(alive(s.owner, s.ownerStart) ? "running" : "gone") · cwd \(s.cwd)")
     print("monitor display \(s.display) \(Int(f.width))x\(Int(f.height)) pt at \(Int(f.minX)), \(Int(f.minY)) · shared edge \(Int(s.sharedEdge)) pt · notice \(s.notice)")
-    print("last used \(Int(Date().timeIntervalSince1970 - s.lastUsed)) s ago · ends after \(Int(s.idleMinutes)) min unused")
+    print("last used \(Int(Date().timeIntervalSince1970 - s.lastUsed)) s ago · ends after \(Unused.minutes(s.idleMinutes)) unused")
     for p in s.launched {
         let frames = alive(p.pid, p.start) ? AX.windows(of: AX.app(p.pid)).compactMap(AX.frame).map { text($0.offsetBy(dx: -f.minX, dy: -f.minY)) } : []
         print("launched \(p.name) pid \(p.pid) \(alive(p.pid, p.start) ? "running" : "gone")\(p.profile.map { " · profile \($0)" } ?? "")\(frames.isEmpty ? "" : " · windows " + frames.joined(separator: ", "))")
@@ -601,7 +603,7 @@ func watchdog(_ args: [String]) -> Never {
  * display API shows up here first).
  */
 func requireRun() -> State {
-    guard let s = Store.read() else { fatal("nothing is up: run `offscreen up` first") }
+    guard let s = Store.read() else { fatal("nothing is up\(Store.lastEnd().map { " (the last run ended by itself, \($0))" } ?? ""): run `offscreen up` first") }
     guard alive(s.daemon, s.daemonStart) else { fatal("the daemon is gone (killed, or the session ended): run `offscreen down`, then `up`") }
     refuseOtherSession(s)
     var ids = [CGDirectDisplayID](repeating: 0, count: 16)

@@ -117,6 +117,13 @@ enum Store {
         return work()
     }
 
+    /** Why the last run ended, if it ended by itself: for a command that finds nothing up. */
+    static func lastEnd() -> String? {
+        guard let data = try? Data(contentsOf: last), let run = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let why = run["why"] as? String, why.hasPrefix(Unused.prefix) else { return nil }
+        return why
+    }
+
     /** Marks the run as used now, so it is not ended as idle. */
     static func touch() {
         update { $0.lastUsed = Date().timeIntervalSince1970 }
@@ -322,3 +329,32 @@ func pids(under folder: String) -> [pid_t] {
 func text(_ r: CGRect) -> String { "(\(Int(r.minX)), \(Int(r.minY))) \(Int(r.width))x\(Int(r.height))" }
 
 func rect(_ a: [Double]) -> CGRect { a.count == 4 ? CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) : .null }
+
+/**
+ * When a run nobody is using ends by itself. A session that stays open after
+ * its test would otherwise leave the notice on the person's screen, so there
+ * is always a limit: `--idle` can move it, never past `most`, never off.
+ */
+enum Unused {
+    static let usual = 5.0
+    static let most = 15.0
+    /** A recording counts as use for this long; past it, it was forgotten. */
+    static let recording = 30.0
+    static let prefix = "unused"
+
+    /** The limit a run gets for what `--idle` asked (nil: not given, or not a number). */
+    static func limit(_ asked: Double?) -> Double {
+        guard let asked, asked.isFinite else { return usual }
+        return asked > 0 ? min(asked, most) : most
+    }
+
+    /** Why the run ends now, or nil while it is in use. Times are seconds since 1970. */
+    static func reason(now: Double, lastUsed: Double, limit: Double, recordingSince: Double?) -> String? {
+        if let since = recordingSince {
+            return now - since > recording * 60 ? "\(prefix): still recording after \(minutes(recording))" : nil
+        }
+        return now - lastUsed > limit * 60 ? "\(prefix) for \(minutes(limit))" : nil
+    }
+
+    static func minutes(_ m: Double) -> String { String(format: "%g min", m) }
+}

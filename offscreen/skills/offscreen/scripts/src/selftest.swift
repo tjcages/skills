@@ -92,6 +92,13 @@ func selftest() -> Never {
     let back = Fence.nearest(CGPoint(x: -3, y: 400), in: [main])
     check(back.map { main.contains($0) && hypot($0.x, $0.y - 400) < 2 } == true, "a pointer 3 pt onto a monitor left of the main display goes back just inside the main display's left edge")
     check(Fence.inside(CGPoint(x: -3, y: 400), hidden) && !Fence.inside(CGPoint(x: 3, y: 400), hidden), "inside the hidden monitor is told from inside the main display")
+    print("when a run nobody uses ends by itself:")
+    func ends(unused: Double, limit: Double = Unused.usual, recording: Double? = nil) -> Bool {
+        Unused.reason(now: 1e6, lastUsed: 1e6 - unused * 60, limit: limit, recordingSince: recording.map { 1e6 - $0 * 60 }) != nil
+    }
+    check(!ends(unused: 4.9) && ends(unused: 5.1), "5 minutes after the last command, not before")
+    check(Unused.limit(nil) == 5 && Unused.limit(2) == 2 && Unused.limit(180) == 15 && Unused.limit(0) == 15 && Unused.limit(-1) == 15 && Unused.limit(.infinity) == 5, "`--idle` moves the limit, never past 15 minutes and never off")
+    check(!ends(unused: 20, recording: 20) && ends(unused: 31, recording: 31), "a recording counts as use for 30 minutes, then it was forgotten")
     print("which profile folders a run may kill processes under:")
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     check(profileRefusal("/") != nil && profileRefusal(home) != nil && profileRefusal(home + "/Library/Application Support/SomeApp") != nil, "/, the home folder and a real app's own profile are refused")
